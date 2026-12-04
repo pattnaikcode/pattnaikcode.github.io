@@ -233,6 +233,15 @@ WHERE  t.owner = 'YOUR_SCHEMA';</pre>
     <div id="schemaStatus" class="banner hidden" role="status"></div>
     <div id="schemaMissing" class="banner warn hidden" style="display:block"></div>
   </section>
+  <section class="card">
+    <div><div class="step">STEP 3</div><h2>Saved schemas</h2><p class="muted" style="margin:4px 0 0">Save the loaded schema under a name (one per client) and pick it again later. Its glossary is saved with it. <span class="local-only">Kept in the output folder on this machine.</span><span class="hosted-only hidden">Kept in this browser's storage.</span> Never sent anywhere.</p></div>
+    <div class="row" style="align-items:flex-end">
+      <label class="f" style="flex:1 1 240px"><span>Save the loaded schema as</span><input type="text" id="saveName" placeholder="client-acme"></label>
+      <button class="b go" id="saveSchema">Save</button>
+    </div>
+    <div id="saveMsg" class="banner bad hidden" role="alert"></div>
+    <div style="overflow-x:auto"><table id="savedTable"></table></div>
+  </section>
   <section class="card hidden" id="secErd">
     <div class="row">
       <h3>Diagram</h3>
@@ -362,11 +371,15 @@ let masked = null, suggestions = [], at = 0, lastReport = null, lastRevised = nu
 //   local   the page was opened from `python3 -m advisor web`: requests go to that local server
 //   hosted  the page is a static file (GitHub Pages): the same Python runs here in the browser
 const HOSTED = !!window.HOSTED;
-let python = null;
+let python = null, storageFull = false;
 async function api(path, body) {
   if (HOSTED) {
     const out = JSON.parse((await python).call(path, JSON.stringify(body || {})));
     if (path.startsWith("/api/ruleset/")) { try { localStorage.setItem("rule-sets", (await python).export_rule_sets()); } catch (e) {} }
+    if (/^\/api\/(schema\/(save|delete)|glossary\/(add|remove))$/.test(path)) {
+      try { localStorage.setItem("schemas", (await python).export_schemas()); storageFull = false; }
+      catch (e) { storageFull = true; }                 // too big for this browser: kept until the tab is closed
+    }
     return out;
   }
   const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
@@ -383,6 +396,8 @@ async function startPython() {
   const bridge = pyodide.pyimport("advisor.browser");
   let saved = "{}"; try { saved = localStorage.getItem("rule-sets") || "{}"; } catch (e) {}
   bridge.import_rule_sets(saved);
+  let schemas = "{}"; try { schemas = localStorage.getItem("schemas") || "{}"; } catch (e) {}
+  bridge.import_schemas(schemas);
   return bridge;
 }
 if (HOSTED) {
@@ -590,11 +605,12 @@ function showSchema(r) {
   show("schemaMsg", !r.ok); if (!r.ok) { $("schemaMsg").textContent = r.error; return; }
   schemaData = r.loaded ? r : null;
   show("secErd", !!schemaData); show("secLinks", !!schemaData); show("schemaStatus", !!schemaData);
-  if (!schemaData) show("schemaMissing", false);
-  $("sideSchema").textContent = schemaData ? `Schema: ${r.tables.length} tables` : "Schema: not loaded";
+  if (!schemaData) { show("schemaMissing", false); $("sideSchema").textContent = "Schema: not loaded"; renderSaved(r); }
+  $("sideSchema").textContent = schemaData ? `Schema: ${r.name || "unsaved"} (${r.tables.length} tables)` : "Schema: not loaded";
+  renderSaved(r);
   $("navSchema").textContent = schemaData ? r.tables.length : ""; show("navSchema", !!schemaData);
   if (!schemaData) return;
-  $("schemaStatus").textContent = `Loaded ${r.tables.length} tables and ${r.links.length} foreign keys from: ${r.files.join(", ")}. ` +
+  $("schemaStatus").textContent = (r.name ? `Schema "${r.name}": ` : "") + `Loaded ${r.tables.length} tables and ${r.links.length} foreign keys from: ${r.files.join(", ")}. ` +
     "The optimizer uses it from the next Mask.";
   // Say plainly what is missing and what that costs: the tool reports "not known", never guesses.
   $("schemaMissing").innerHTML = "";
@@ -691,6 +707,27 @@ function renderLinks() {
     t.append(tr);
   });
 }
+function renderSaved(r) {
+  const t = $("savedTable"); t.innerHTML = "";
+  if (!r.saved || !r.saved.length) { t.append(el("tr", null)); t.firstChild.append(el("td", "No saved schemas yet.", "muted")); return; }
+  const head = el("tr"); ["Name", "Saved", "Files", ""].forEach(h => head.append(el("th", h))); t.append(head);
+  r.saved.forEach(x => {
+    const tr = el("tr"), act = el("td"), use = el("button", x.name === r.name ? "In use" : "Use", "b" + (x.name === r.name ? " on" : "")), del = el("button", "Delete", "b");
+    use.onclick = async () => showSchema(await api("/api/schema/select", {name: x.name}));
+    del.onclick = async () => showSchema(await api("/api/schema/delete", {name: x.name}));
+    act.append(use, " ", del);
+    tr.append(el("td", x.name, "mono"), el("td", x.saved_at || "", "small"), el("td", x.files.map(f => f.replace(/\.csv$/, "")).join(", "), "small"), act);
+    t.append(tr);
+  });
+}
+$("saveSchema").onclick = async () => {
+  const r = await api("/api/schema/save", {name: $("saveName").value.trim()});
+  show("saveMsg", !r.ok || storageFull);
+  if (!r.ok) { $("saveMsg").textContent = r.error; return; }
+  if (storageFull) $("saveMsg").textContent = "Saved for this session only: the schema is too large for this browser's storage.";
+  $("saveName").value = ""; showSchema(r);
+};
+(async () => { const r = await api("/api/schema", {}); if (r.ok) renderSaved(r); })();
 $("erdFocus").onchange = () => { drawSchema(); renderLinks(); };
 $("erdZoom").onclick = () => { const z = $("erdZoom"); z.dataset.fit = z.dataset.fit === "1" ? "0" : "1"; z.textContent = z.dataset.fit === "1" ? "Actual size" : "Fit to width"; drawSchema(); };
 $("schemaSample").onclick = async () => showSchema(await api("/api/schema/load", {sample: true}));
@@ -717,13 +754,14 @@ async function openBuilder() {
   pick.innerHTML = ""; r.tables.forEach(t => pick.append(new Option(t, t)));
   if (keep && r.tables.includes(keep)) pick.value = keep;
   else if (r.tables.includes("TRADES")) pick.value = "TRADES";
-  if (typeof renderAsk === "function") renderAsk();
+  renderAsk();
   await loadBuilderTable();
 }
 async function loadBuilderTable() {
   bOpts = await api("/api/builder/options", {from: $("bFrom").value});
   $("bFilters").innerHTML = ""; show("bResult", false); show("bMsg", false);
   renderBuilderColumns(); fillColumnSelect($("bSort"), true);
+  if ($("gTarget")) loadGlossary();
 }
 function allColumns() { return bOpts.reachable.flatMap(t => t.columns.map(c => ({table: t.table, name: c.name, type: c.type}))); }
 function fillColumnSelect(sel, allowNone) {
@@ -770,6 +808,7 @@ function builderRequest() {
     if (agg) { item.agg = agg; item.as = (agg + "_" + cb.dataset.column).toLowerCase().slice(0, 30); }
     select.push(item);
   });
+  select.sort((a, b) => (a.agg ? 1 : 0) - (b.agg ? 1 : 0));   // grouped columns first, then totals and counts
   if ($("bCount").checked) select.push({agg: "COUNT", as: "row_count"});
   const filters = [...$("bFilters").children].map(row => {
     const [col, op, val] = row.querySelectorAll("select, input");
@@ -817,6 +856,95 @@ $("bBuild").onclick = buildNow;
 $("bCopy").onclick = () => { try { navigator.clipboard.writeText(lastBuilt.sql); $("bCopy").textContent = "Copied"; } catch (e) {} };
 $("bDownload").onclick = () => download("built_query.sql", lastBuilt.sql);
 $("bToMasker").onclick = () => { $("sql").value = lastBuilt.sql; $("plan").value = ""; $("name").value = "built_query"; go("masker"); };
+
+// ---------- ask (plain English, no AI) ----------
+let askChoices = {};
+async function renderAsk() {
+  const card = $("askCard"); show("askCard", true);
+  if (card.dataset.ready) { refreshSchemaPick(); loadGlossary(); return; }
+  card.dataset.ready = "1";
+  card.innerHTML = `
+    <div class="row" style="align-items:flex-end">
+      <div style="flex:1 1 300px"><div class="step">ASK</div><h2>Describe what you need</h2></div>
+      <label class="f" style="flex:0 1 280px"><span>Schema in use</span><select id="askSchema"></select></label>
+    </div>
+    <div class="row"><label style="flex:1 1 420px"><span class="sr">Question</span><input type="text" id="askQ" placeholder="count trades by status"></label>
+      <button class="b go" id="askGo">Ask</button></div>
+    <div class="chips" id="askTry"></div>
+    <div id="askMsg" class="banner bad hidden" role="alert"></div>
+    <div id="askUnderstood" class="fact hidden"></div>
+    <div id="askChoices" style="display:flex; flex-direction:column; gap:8px"></div>
+    <p class="muted small" style="margin:0">Read by a built-in interpreter: no AI service, nothing sent anywhere. It fills the form below and builds the query; you can change anything and build again.</p>
+    <details><summary style="cursor:pointer; font-weight:600">Glossary for this schema</summary>
+      <p class="muted small" id="gInfo"></p>
+      <div style="overflow-x:auto"><table id="gTable"></table></div>
+      <div class="row" style="align-items:flex-end; margin-top:10px">
+        <label class="f" style="flex:1 1 150px"><span>Phrase</span><input type="text" id="gPhrase" placeholder="client"></label>
+        <label class="f" style="flex:1 1 200px"><span>Means table or column</span><select id="gTarget"></select></label>
+        <button class="b" id="gAdd">Add term</button>
+      </div>
+      <div id="gMsg" class="banner bad hidden" role="alert"></div>
+    </details>`;
+  ["count trades by status", "total quantity of trades by client name", "top 10 trades by quantity",
+   "unsettled trades in the last 7 days", "show trade id and client name for trades where status is 'OPEN'", "show price for trades"]
+    .forEach(q => { const b = el("button", q, "pill"); b.style.border = "0"; b.style.cursor = "pointer"; b.onclick = () => { $("askQ").value = q; askNow(); }; $("askTry").append(b); });
+  $("askGo").onclick = () => { askChoices = {}; askNow(); };
+  $("askQ").onkeydown = e => { if (e.key === "Enter") { askChoices = {}; askNow(); } };
+  $("askSchema").onchange = async () => {
+    const v = $("askSchema").value; if (!v) return;
+    showSchema(await api("/api/schema/select", {name: v})); await openBuilder();
+  };
+  $("gAdd").onclick = async () => {
+    const [table, column] = $("gTarget").value.split(".");
+    const r = await api("/api/glossary/add", {phrase: $("gPhrase").value.trim(), table, column});
+    show("gMsg", !r.ok); if (!r.ok) { $("gMsg").textContent = r.error; return; }
+    $("gPhrase").value = ""; drawGlossary(r);
+  };
+  refreshSchemaPick(); loadGlossary();
+}
+async function refreshSchemaPick() {
+  const r = await api("/api/schema", {}), pick = $("askSchema"); pick.innerHTML = "";
+  if (!r.name) pick.append(new Option("unsaved (loaded now)", ""));
+  (r.saved || []).forEach(x => pick.append(new Option(x.name, x.name)));
+  if (r.name === "sample" && !(r.saved || []).some(x => x.name === "sample")) { pick.innerHTML = ""; pick.append(new Option("sample (built in)", "")); (r.saved || []).forEach(x => pick.append(new Option(x.name, x.name))); }
+  if (r.name) pick.value = (r.saved || []).some(x => x.name === r.name) ? r.name : "";
+}
+async function loadGlossary() { drawGlossary(await api("/api/glossary", {})); }
+function drawGlossary(r) {
+  $("gInfo").textContent = `${r.terms.length} term(s) of your own, plus ${r.seeded} names taken from the schema (every table and column in words).` +
+    (r.schema && r.schema !== "sample" ? ` Saved with schema "${r.schema}".` : " Save the schema to keep these terms.");
+  const t = $("gTable"); t.innerHTML = "";
+  const head = el("tr"); ["Phrase", "Means", ""].forEach(h => head.append(el("th", h))); t.append(head);
+  r.terms.forEach(term => {
+    const tr = el("tr"), rm = el("button", "Remove", "b"), act = el("td");
+    rm.onclick = async () => drawGlossary(await api("/api/glossary/remove", {phrase: term.phrase}));
+    act.append(rm);
+    const means = term.filters ? "rows where " + term.filters.map(f => `${f.table}.${f.column} ${f.op} ${f.value}`).join(" and ") : term.table + (term.column ? "." + term.column : "");
+    tr.append(el("td", term.phrase, "mono"), el("td", means, "mono small"), act); t.append(tr);
+  });
+  const sel = $("gTarget"); sel.innerHTML = "";
+  if (bOpts) bOpts.reachable.forEach(x => { sel.append(new Option(x.table + " (table)", x.table)); x.columns.forEach(c => sel.append(new Option(`${x.table}.${c.name}`, `${x.table}.${c.name}`))); });
+}
+async function askNow() {
+  const r = await api("/api/ask", {question: $("askQ").value, choices: askChoices});
+  show("askMsg", !r.ok); show("askUnderstood", r.ok);
+  $("askChoices").innerHTML = "";
+  if (!r.ok) { $("askMsg").textContent = r.error; return; }
+  $("askUnderstood").textContent = "Understood as: " + r.understood;
+  if (r.needs_choice.length) {
+    r.needs_choice.forEach(n => {
+      const row = el("div", null, "row"), sel = el("select");
+      sel.append(new Option(n.candidates.length ? "Choose\u2026" : "No column matches", ""));
+      n.candidates.forEach(c => sel.append(new Option(c, c)));
+      sel.style.maxWidth = "360px";
+      sel.onchange = () => { if (sel.value) { askChoices[n.phrase] = sel.value; askNow(); } };
+      row.append(el("span", `Which column do you mean by "${n.phrase}"?`, "evidence"), sel);
+      $("askChoices").append(row);
+    });
+    return;
+  }
+  await fillBuilder(r.request); await buildNow();
+}
 
 // ---------- explainer ----------
 let lastExplained = null;
