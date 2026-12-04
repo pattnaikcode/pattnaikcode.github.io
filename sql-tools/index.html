@@ -194,11 +194,18 @@
 
 <!-- ============ SCHEMA ============ -->
 <div id="view-schema" class="wrap hidden">
-  <header><h1>Schema</h1><p class="sub">Load the data-dictionary export from Toad or SQL Developer. The tool draws the diagram, shows which key joins which tables, and the optimizer uses the facts.</p></header>
+  <header><h1>Schema</h1><p class="sub">Load a DDL script or the data-dictionary export, from Oracle, SQL Server, PostgreSQL or MySQL. The tool draws the diagram, shows which key joins which tables, and the optimizer and query builder use the facts.</p></header>
   <section class="card">
-    <div><div class="step">STEP 1</div><h2>Export four result grids as CSV</h2><p class="muted" style="margin:4px 0 0">Run these in Toad or SQL Developer, replace YOUR_SCHEMA, and export each grid with its header row. Only the first one is required.</p></div>
+    <div><div class="step">STEP 1</div><h2>Export the schema: a DDL script, or four result grids as CSV</h2><p class="muted" style="margin:4px 0 0">
+      <strong>Easiest: a DDL script.</strong> SQL Developer: Tools &gt; Database Export (DDL only). Toad: Generate Schema Script. SQL Server Management Studio: Generate Scripts.
+      PostgreSQL: <span class="mono">pg_dump --schema-only</span>. MySQL: <span class="mono">mysqldump --no-data</span>.
+      A script has no row counts; for those, add the sizes query below.<br>
+      <strong>Or the dictionary queries:</strong> pick your database, run them, and export each grid with its header row. Only the first one is required.</p></div>
+    <div class="row"><label class="f" style="max-width:260px"><span>Database</span><select id="dictDb">
+      <option value="oracle">Oracle</option><option value="sqlserver">SQL Server</option><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option></select></label></div>
     <details><summary style="cursor:pointer; font-weight:600">Show the four queries</summary>
-<pre id="dictQueries">-- 1. Columns (required): names, types, nullable
+<pre id="dictQueries" class="hidden"></pre>
+<pre id="dictOracle">-- 1. Columns (required): names, types, nullable
 SELECT owner, table_name, column_name, data_type, data_length, nullable, column_id
 FROM   all_tab_columns WHERE owner = 'YOUR_SCHEMA';
 
@@ -218,16 +225,86 @@ SELECT t.table_name, t.num_rows, s.column_name, s.num_distinct
 FROM   all_tables t
 JOIN   all_tab_col_statistics s ON s.owner = t.owner AND s.table_name = t.table_name
 WHERE  t.owner = 'YOUR_SCHEMA';</pre>
+<pre id="dictSqlserver" class="hidden">-- 1. Columns (required)
+SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE, ORDINAL_POSITION
+FROM   INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo';
+
+-- 2. Keys: primary, unique and foreign keys
+SELECT tc.TABLE_SCHEMA, tc.TABLE_NAME, tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE,
+       k.COLUMN_NAME, k.ORDINAL_POSITION, rc.UNIQUE_CONSTRAINT_NAME
+FROM   INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+JOIN   INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+       ON k.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+LEFT JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
+       ON rc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND rc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+WHERE  tc.TABLE_SCHEMA = 'dbo' AND tc.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY');
+
+-- 3. Indexes
+SELECT s.name AS TABLE_SCHEMA, t.name AS TABLE_NAME, i.name AS INDEX_NAME,
+       c.name AS COLUMN_NAME, ic.key_ordinal AS COLUMN_POSITION
+FROM   sys.indexes i
+JOIN   sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN   sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+JOIN   sys.tables t ON t.object_id = i.object_id
+JOIN   sys.schemas s ON s.schema_id = t.schema_id
+WHERE  ic.key_ordinal > 0;
+
+-- 4. Sizes: rows per table
+SELECT t.name AS TABLE_NAME, SUM(p.rows) AS NUM_ROWS
+FROM   sys.tables t JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)
+GROUP  BY t.name;</pre>
+<pre id="dictPostgres" class="hidden">-- 1. Columns (required)
+SELECT table_schema, table_name, column_name, data_type, character_maximum_length, is_nullable, ordinal_position
+FROM   information_schema.columns WHERE table_schema = 'public';
+
+-- 2. Keys: primary, unique and foreign keys
+SELECT tc.table_schema, tc.table_name, tc.constraint_name, tc.constraint_type,
+       k.column_name, k.ordinal_position, rc.unique_constraint_name
+FROM   information_schema.table_constraints tc
+JOIN   information_schema.key_column_usage k
+       ON k.constraint_schema = tc.constraint_schema AND k.constraint_name = tc.constraint_name
+LEFT JOIN information_schema.referential_constraints rc
+       ON rc.constraint_schema = tc.constraint_schema AND rc.constraint_name = tc.constraint_name
+WHERE  tc.table_schema = 'public' AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY');
+
+-- 3. Indexes (each index as its CREATE INDEX line)
+SELECT schemaname, tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public';
+
+-- 4. Sizes: rows per table
+SELECT relname AS table_name, n_live_tup AS num_rows FROM pg_stat_user_tables;</pre>
+<pre id="dictMysql" class="hidden">-- 1. Columns (required)
+SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, IS_NULLABLE, ORDINAL_POSITION
+FROM   information_schema.COLUMNS WHERE TABLE_SCHEMA = 'your_db';
+
+-- 2. Keys: primary, unique and foreign keys
+SELECT k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, t.CONSTRAINT_TYPE, k.COLUMN_NAME,
+       k.ORDINAL_POSITION, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME
+FROM   information_schema.KEY_COLUMN_USAGE k
+JOIN   information_schema.TABLE_CONSTRAINTS t
+       ON t.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND t.TABLE_NAME = k.TABLE_NAME
+      AND t.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+WHERE  k.TABLE_SCHEMA = 'your_db';
+
+-- 3. Indexes
+SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, SEQ_IN_INDEX
+FROM   information_schema.STATISTICS WHERE TABLE_SCHEMA = 'your_db';
+
+-- 4. Sizes: rows per table (an estimate for InnoDB)
+SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'your_db';</pre>
       <div class="row" style="margin-top:8px"><button class="b" id="copyQueries">Copy the queries</button></div>
     </details>
   </section>
   <section class="card">
     <div><div class="step">STEP 2</div><h2>Load the files</h2><p class="muted" style="margin:4px 0 0">Choose all of them at once. Each file is recognised by its header row, so the names do not matter. They are read here and never sent anywhere.</p></div>
     <div class="row">
-      <label class="f" style="flex:1 1 300px"><span>CSV files (1 to 4)</span><input type="file" id="schemaFiles" accept=".csv,text/csv" multiple></label>
+      <label class="f" style="flex:1 1 300px"><span>DDL script and/or CSV files</span><input type="file" id="schemaFiles" accept=".csv,.sql,.ddl,.txt,text/csv,text/plain" multiple></label>
       <button class="b go" id="schemaLoad">Load schema</button>
       <button class="b" id="schemaSample">Use the sample schema</button>
       <button class="b push" id="schemaClear">Clear</button>
+    </div>
+    <div class="row" style="align-items:flex-end">
+      <label class="f" style="flex:1 1 320px"><span>Or try a public example (real scripts from Oracle, Microsoft and the Sakila project)</span><select id="exampleSchema"></select></label>
+      <button class="b" id="exampleLoad">Load example</button>
     </div>
     <div id="schemaMsg" class="banner bad hidden" role="alert"></div>
     <div id="schemaStatus" class="banner hidden" role="status"></div>
@@ -266,7 +343,10 @@ WHERE  t.owner = 'YOUR_SCHEMA';</pre>
     <section class="card hidden" id="askCard"></section>
     <section class="card">
       <div><div class="step">STEP 1</div><h2>Start from</h2></div>
-      <label class="f" style="max-width:420px"><span>Main table</span><select id="bFrom"></select></label>
+      <div class="row"><label class="f" style="flex:1 1 300px; max-width:420px"><span>Main table</span><select id="bFrom"></select></label>
+        <label class="f" style="max-width:260px"><span>Write SQL for</span><select id="bDialect">
+          <option value="">The schema's database</option><option value="oracle">Oracle</option><option value="sqlserver">SQL Server</option>
+          <option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option></select></label></div>
     </section>
     <section class="card">
       <div><div class="step">STEP 2</div><h2>Columns</h2><p class="muted" style="margin:4px 0 0">Tables you can reach from the main table through foreign keys. Choose an aggregate to total or count; the other columns are grouped automatically.</p></div>
@@ -610,12 +690,17 @@ function showSchema(r) {
   renderSaved(r);
   $("navSchema").textContent = schemaData ? r.tables.length : ""; show("navSchema", !!schemaData);
   if (!schemaData) return;
-  $("schemaStatus").textContent = (r.name ? `Schema "${r.name}": ` : "") + `Loaded ${r.tables.length} tables and ${r.links.length} foreign keys from: ${r.files.join(", ")}. ` +
+  const dbNames = {oracle: "Oracle", sqlserver: "SQL Server", postgres: "PostgreSQL", mysql: "MySQL"};
+  const read = (r.sources || []).map(x => `${x.file} (${x.kind}${x.dialect ? ", " + dbNames[x.dialect] : ""})`).join("; ");
+  $("schemaStatus").textContent = (r.name ? `Schema "${r.name}": ` : "") + `Loaded ${r.tables.length} tables and ${r.links.length} foreign keys. ` +
+    (read ? `Read: ${read}. ` : "") + (r.dialect ? `Database: ${dbNames[r.dialect]} (the Query builder writes its SQL). ` : "") +
     "The optimizer uses it from the next Mask.";
+  const inc = (r.sources || []).flatMap(x => x.includes || []);
+  if (inc.length) $("schemaStatus").textContent += ` This script runs other files (${inc.join(", ")}); their tables are in those files, so load them too.`;
   // Say plainly what is missing and what that costs: the tool reports "not known", never guesses.
   $("schemaMissing").innerHTML = "";
   if (r.missing.length) {
-    $("schemaMissing").append(el("strong", `Not loaded (${r.missing.length} of 4): `));
+    $("schemaMissing").append(el("strong", `Not known (${r.missing.length} of 4): `));
     const ul = el("ul"); ul.style.margin = "6px 0 0"; ul.style.paddingLeft = "20px";
     r.missing.forEach(m => ul.append(el("li", `${m.file}: ${m.gives}. Findings that need it say so instead of guessing.`)));
     $("schemaMissing").append(ul);
@@ -727,17 +812,25 @@ $("saveSchema").onclick = async () => {
   if (storageFull) $("saveMsg").textContent = "Saved for this session only: the schema is too large for this browser's storage.";
   $("saveName").value = ""; showSchema(r);
 };
-(async () => { const r = await api("/api/schema", {}); if (r.ok) renderSaved(r); })();
+(async () => { const r = await api("/api/schema", {}); if (r.ok) { renderSaved(r); fillExamples(r); } })();
 $("erdFocus").onchange = () => { drawSchema(); renderLinks(); };
 $("erdZoom").onclick = () => { const z = $("erdZoom"); z.dataset.fit = z.dataset.fit === "1" ? "0" : "1"; z.textContent = z.dataset.fit === "1" ? "Actual size" : "Fit to width"; drawSchema(); };
 $("schemaSample").onclick = async () => showSchema(await api("/api/schema/load", {sample: true}));
+$("exampleLoad").onclick = async () => showSchema(await api("/api/schema/load", {example: $("exampleSchema").value}));
+function fillExamples(r) {
+  const pick = $("exampleSchema");
+  if (pick.options.length || !r.examples) return;
+  r.examples.forEach(x => pick.append(new Option(x.label, x.key)));
+}
+const dictIds = {oracle: "dictOracle", sqlserver: "dictSqlserver", postgres: "dictPostgres", mysql: "dictMysql"};
+$("dictDb").onchange = () => Object.entries(dictIds).forEach(([k, id]) => show(id, k === $("dictDb").value));
 $("schemaClear").onclick = async () => { showSchema(await api("/api/schema/clear")); $("schemaFiles").value = ""; };
 $("schemaLoad").onclick = async () => {
   const files = {};
   for (const f of $("schemaFiles").files) files[f.name] = await f.text();
   showSchema(await api("/api/schema/load", {files}));
 };
-$("copyQueries").onclick = () => { try { navigator.clipboard.writeText($("dictQueries").textContent); $("copyQueries").textContent = "Copied"; } catch (e) {} };
+$("copyQueries").onclick = () => { try { navigator.clipboard.writeText($(dictIds[$("dictDb").value]).textContent); $("copyQueries").textContent = "Copied"; } catch (e) {} };
 $("erdDownload").onclick = () => {
   const copy = $("erd").cloneNode(true), box = copy.getAttribute("viewBox").split(" ");
   copy.setAttribute("width", box[2]); copy.setAttribute("height", box[3]);     // the file keeps its real size
@@ -780,6 +873,8 @@ function renderBuilderColumns() {
     cols.forEach(c => {
       const lab = el("label"), cb = el("input"); cb.type = "checkbox"; cb.dataset.table = t.table; cb.dataset.column = c.name; cb.className = "bcol";
       const agg = el("select"); agg.className = "bagg"; ["", "COUNT", "SUM", "AVG", "MIN", "MAX"].forEach(a => agg.append(new Option(a || "value", a)));
+      if (/^(DATE|TIMESTAMP|DATETIME|SMALLDATETIME)/i.test(c.type))           // a date column can be grouped per day, week ...
+        ["DAY", "WEEK", "MONTH", "YEAR"].forEach(b => agg.append(new Option("per " + b.toLowerCase(), "per:" + b)));
       agg.setAttribute("aria-label", `Aggregate for ${c.name}`);
       lab.append(cb, el("span", c.name, "mono"), el("span", c.type.toLowerCase(), "muted small"), agg);
       grid.append(lab);
@@ -805,7 +900,8 @@ function builderRequest() {
     if (!cb.checked) return;
     const agg = cb.parentElement.querySelector(".bagg").value;
     const item = {table: cb.dataset.table, column: cb.dataset.column};
-    if (agg) { item.agg = agg; item.as = (agg + "_" + cb.dataset.column).toLowerCase().slice(0, 30); }
+    if (agg.startsWith("per:")) item.bucket = agg.slice(4);
+    else if (agg) { item.agg = agg; item.as = (agg + "_" + cb.dataset.column).toLowerCase().slice(0, 30); }
     select.push(item);
   });
   select.sort((a, b) => (a.agg ? 1 : 0) - (b.agg ? 1 : 0));   // grouped columns first, then totals and counts
@@ -818,7 +914,9 @@ function builderRequest() {
     return {table, column, op: op.value, value};
   });
   const order_by = $("bSort").value ? [{table: $("bSort").value.split(".")[0], column: $("bSort").value.split(".")[1], dir: $("bDir").value}] : [];
-  return {from: $("bFrom").value, select, filters, order_by, limit: $("bLimit").value.trim() || null, binds: $("bBinds").checked};
+  const req = {from: $("bFrom").value, select, filters, order_by, limit: $("bLimit").value.trim() || null, binds: $("bBinds").checked};
+  if ($("bDialect").value) req.dialect = $("bDialect").value;
+  return req;
 }
 // Fill the form from a request (used by Ask): main table, ticked columns, filters, sort, limit.
 async function fillBuilder(req) {
@@ -826,7 +924,7 @@ async function fillBuilder(req) {
   (req.select || []).forEach(s => {
     if (!s.column) { $("bCount").checked = true; return; }
     const cb = document.querySelector(`.bcol[data-table="${s.table}"][data-column="${s.column}"]`);
-    if (cb) { cb.checked = true; cb.closest("details").open = true; if (s.agg) cb.parentElement.querySelector(".bagg").value = s.agg; }
+    if (cb) { cb.checked = true; cb.closest("details").open = true; if (s.agg || s.bucket) cb.parentElement.querySelector(".bagg").value = s.bucket ? "per:" + s.bucket : s.agg; }
   });
   if (!(req.select || []).some(s => !s.column)) $("bCount").checked = false;
   (req.filters || []).forEach(f => addFilterRow(f));
@@ -840,7 +938,7 @@ async function buildNow() {
   show("bMsg", !r.ok); show("bResult", r.ok);
   if (!r.ok) { $("bMsg").textContent = r.error; return; }
   lastBuilt = r; $("bSql").textContent = r.sql;
-  $("bBinds2").textContent = r.binds.length ? "Bind values: " + r.binds.map(b => `:${b.name} = ${b.value} (${b.type})`).join(", ") : "";
+  $("bBinds2").textContent = `Written for ${r.dialect_name}. ` + (r.binds.length ? "Bind values, in order: " + r.binds.map(b => `${b.name} = ${b.value} (${b.type})`).join(", ") : "");
   $("bSteps").innerHTML = ""; r.steps.forEach(st => $("bSteps").append(el("li", st)));
   const ch = $("bChecks"); ch.innerHTML = "";
   const pillRow = el("div"); pillRow.append(el("span", r.findings.length ? `Rule book: ${r.findings.length} finding(s)` : "Rule book: no findings", "pill " + (r.findings.length ? "warn" : "ok"))); ch.append(pillRow);
@@ -885,7 +983,7 @@ async function renderAsk() {
       </div>
       <div id="gMsg" class="banner bad hidden" role="alert"></div>
     </details>`;
-  ["count trades by status", "total quantity of trades by client name", "top 10 trades by quantity",
+  ["total trades per day", "count trades by status", "total quantity of trades by client name", "top 10 trades by quantity",
    "unsettled trades in the last 7 days", "show trade id and client name for trades where status is 'OPEN'", "show price for trades"]
     .forEach(q => { const b = el("button", q, "pill"); b.style.border = "0"; b.style.cursor = "pointer"; b.onclick = () => { $("askQ").value = q; askNow(); }; $("askTry").append(b); });
   $("askGo").onclick = () => { askChoices = {}; askNow(); };
