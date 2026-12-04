@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>SQL Mask &amp; Tune: masker and query optimizer (demo)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' blob: data:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; connect-src 'self' blob: data:; worker-src 'self' blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' blob: data:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; connect-src 'self' blob: data: http://127.0.0.1:11434 http://localhost:11434 https://api.deepseek.com https://api.groq.com https://api.mistral.ai https://api.openai.com https://api.sarvam.ai https://api.together.xyz https://generativelanguage.googleapis.com https://openrouter.ai https://router.huggingface.co; worker-src 'self' blob:">
 <script>window.HOSTED = true;</script>
 <script src="pyodide/pyodide.js"></script>
 <style>
@@ -972,7 +972,19 @@ async function renderAsk() {
     <div id="askMsg" class="banner bad hidden" role="alert"></div>
     <div id="askUnderstood" class="fact hidden"></div>
     <div id="askChoices" style="display:flex; flex-direction:column; gap:8px"></div>
-    <p class="muted small" style="margin:0">Read by a built-in interpreter: no AI service, nothing sent anywhere. It fills the form below and builds the query; you can change anything and build again.</p>
+    <p class="muted small" style="margin:0" id="askHow">Read by a built-in interpreter: no AI service, nothing sent anywhere. It fills the form below and builds the query; you can change anything and build again.</p>
+    <details id="aiBox"><summary style="cursor:pointer; font-weight:600">AI model (optional, your own key)</summary>
+      <p class="muted small">Off by default. When on, only the question goes to the model, with values replaced by V1, V2 and table names blocked; the model only restates it, and the tool still matches it to the schema and writes the SQL here. Your key goes from this browser straight to the provider you pick, never to this site. If the call fails, the built-in reader is used.</p>
+      <div class="row" style="align-items:flex-end">
+        <label class="row" style="gap:8px"><input type="checkbox" id="aiOn" style="width:18px;height:18px"> Use an AI model</label>
+        <label class="f" style="flex:1 1 240px"><span>Provider</span><select id="aiProvider"></select></label>
+        <label class="f" style="flex:1 1 240px"><span>Base URL</span><input type="text" id="aiBase"></label>
+        <label class="f" style="flex:1 1 180px"><span>Model</span><input type="text" id="aiModel"></label>
+        <label class="f" style="flex:1 1 200px"><span>API key (empty for Ollama)</span><input type="password" id="aiKey" autocomplete="off"></label>
+        <label class="row" style="gap:8px"><input type="checkbox" id="aiRemember" style="width:18px;height:18px"> Remember the key in this browser</label>
+      </div>
+      <p class="muted small" id="aiNote"></p>
+    </details>
     <details><summary style="cursor:pointer; font-weight:600">Glossary for this schema</summary>
       <p class="muted small" id="gInfo"></p>
       <div style="overflow-x:auto"><table id="gTable"></table></div>
@@ -998,7 +1010,54 @@ async function renderAsk() {
     show("gMsg", !r.ok); if (!r.ok) { $("gMsg").textContent = r.error; return; }
     $("gPhrase").value = ""; drawGlossary(r);
   };
-  refreshSchemaPick(); loadGlossary();
+  refreshSchemaPick(); loadGlossary(); setupAi();
+}
+// ---------- optional AI model for Ask (advisor/modelclient.py checks everything it returns) ----------
+let aiCache = {}, aiProviders = [];
+function aiStore(k, v) { try { if (v === undefined) return localStorage.getItem("ai." + k); if (v === null) localStorage.removeItem("ai." + k); else localStorage.setItem("ai." + k, v); } catch (e) { return null; } }
+async function setupAi() {
+  aiProviders = (await api("/api/ask/model/providers", {})).providers || [];
+  const pick = $("aiProvider"); pick.innerHTML = "";
+  aiProviders.forEach(p => pick.append(new Option(p.label, p.key)));
+  pick.append(new Option("Other (OpenAI-compatible)", "other"));
+  pick.value = aiStore("provider") || "ollama";
+  $("aiBase").value = aiStore("base") || (aiProviders.find(p => p.key === pick.value) || {}).base || "";
+  $("aiModel").value = aiStore("model") || (aiProviders.find(p => p.key === pick.value) || {}).model || "";
+  $("aiKey").value = aiStore("key") || ""; $("aiRemember").checked = !!aiStore("key");
+  $("aiOn").checked = aiStore("on") === "1";
+  const note = () => { $("aiNote").textContent = $("aiProvider").value === "ollama"
+      ? `Ollama: start it with OLLAMA_ORIGINS=${location.origin} so this page may call it, and pull the model first (ollama pull ${$("aiModel").value}).`
+      : $("aiProvider").value === "other" ? "Other providers work if they offer the OpenAI-compatible chat API and allow browser calls; this page may only call the listed addresses." : ""; };
+  pick.onchange = () => { const p = aiProviders.find(x => x.key === pick.value); if (p) { $("aiBase").value = p.base; $("aiModel").value = p.model; } aiSave(); note(); };
+  ["aiBase", "aiModel", "aiKey"].forEach(id => $(id).onchange = aiSave);
+  $("aiOn").onchange = $("aiRemember").onchange = aiSave;
+  note();
+}
+function aiSave() {
+  aiStore("provider", $("aiProvider").value); aiStore("base", $("aiBase").value.trim()); aiStore("model", $("aiModel").value.trim());
+  aiStore("on", $("aiOn").checked ? "1" : "0"); aiStore("key", $("aiRemember").checked && $("aiKey").value ? $("aiKey").value : null);
+  aiCache = {};
+}
+async function askModel(q) {
+  const model = $("aiModel").value.trim(), base = $("aiBase").value.trim().replace(/\/$/, ""), key = $("aiKey").value.trim();
+  if (aiCache.q !== q || !aiCache.reply) {
+    const p = await api("/api/ask/model/prepare", {question: q});
+    if (!p.ok) throw new Error(p.error);                       // blocked by the guard: nothing was sent
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+    let res;
+    try {
+      res = await fetch(base + "/chat/completions", {method: "POST", signal: ctl.signal,
+        headers: Object.assign({"Content-Type": "application/json"}, key ? {Authorization: "Bearer " + key} : {}),
+        body: JSON.stringify({model, messages: p.messages, temperature: 0})});
+    } catch (e) {
+      throw new Error(e.name === "AbortError" ? "the model took longer than 30 seconds." :
+        "could not reach " + base + " (offline, wrong address, or the provider does not allow calls from this page).");
+    } finally { clearTimeout(timer); }
+    if (!res.ok) throw new Error(`the provider answered ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    const data = await res.json();
+    aiCache = {q, reply: ((data.choices || [])[0] || {}).message ? data.choices[0].message.content : "", sent: p.sent};
+  }
+  return api("/api/ask/model/answer", {question: q, reply: aiCache.reply, choices: askChoices, model});
 }
 async function refreshSchemaPick() {
   const r = await api("/api/schema", {}), pick = $("askSchema"); pick.innerHTML = "";
@@ -1024,9 +1083,21 @@ function drawGlossary(r) {
   if (bOpts) bOpts.reachable.forEach(x => { sel.append(new Option(x.table + " (table)", x.table)); x.columns.forEach(c => sel.append(new Option(`${x.table}.${c.name}`, `${x.table}.${c.name}`))); });
 }
 async function askNow() {
-  const r = await api("/api/ask", {question: $("askQ").value, choices: askChoices});
+  const q = $("askQ").value;
+  let r = null, aiNote = "";
+  if ($("aiOn") && $("aiOn").checked) {
+    try {
+      r = await askModel(q);
+      if (!r.ok) { aiNote = "The model's reply could not be used (" + r.error + "). "; r = null; }
+    } catch (e) { aiNote = "AI not used: " + e.message + " "; }
+  }
+  if (!r) r = await api("/api/ask", {question: q, choices: askChoices});
   show("askMsg", !r.ok); show("askUnderstood", r.ok);
   $("askChoices").innerHTML = "";
+  $("askHow").textContent = (aiNote ? aiNote + "Read by the built-in interpreter instead. " : "") +
+    (r.ok && r.sent ? `Read by ${r.interpreter}. Sent to the model: "${r.sent}" with the fixed instructions; nothing else. ` :
+     r.ok && !aiNote ? "Read by a built-in interpreter: no AI service, nothing sent anywhere. " : "") +
+    "It fills the form below and builds the query; you can change anything and build again.";
   if (!r.ok) { $("askMsg").textContent = r.error; return; }
   $("askUnderstood").textContent = "Understood as: " + r.understood;
   if (r.needs_choice.length) {
