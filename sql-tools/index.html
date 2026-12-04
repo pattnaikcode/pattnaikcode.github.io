@@ -166,8 +166,17 @@
 <!-- ============ OPTIMIZER ============ -->
 <div id="view-optimizer" class="wrap hidden">
   <header><h1>Query optimizer</h1><p class="sub">One suggestion at a time. Every suggestion names its rule, the exact line, and why it matters.</p></header>
-  <section class="card" id="optEmpty"><h3>Nothing to check yet</h3><p class="muted" style="margin:0">Mask a query, procedure or function first, then press &ldquo;Check in Query optimizer&rdquo;.</p><div><button class="b go" data-go="masker">Go to Masker</button></div></section>
+  <section class="card" id="optEmpty">
+    <div><h3>Paste a query, procedure or function</h3><p class="muted" style="margin:4px 0 0">Checked here as it is, on this machine; nothing is sent anywhere. Masking is not needed to check, only before you share the result.</p></div>
+    <label class="f"><span>SQL</span><textarea id="optSql" rows="8" spellcheck="false" placeholder="SELECT ..."></textarea></label>
+    <details><summary style="cursor:pointer">Execution plan (optional)</summary><label class="f"><span>Plan</span><textarea id="optPlan" rows="5" spellcheck="false"></textarea></label></details>
+    <div class="row"><button class="b go" id="optCheck">Check</button><span class="muted small">Or mask it first in the <a href="#" data-go="masker">Masker</a>.</span></div>
+    <div id="optMsg" class="banner bad hidden" role="alert"></div>
+  </section>
   <div id="optBody" class="wrap hidden">
+    <div id="optNotMasked" class="banner warn hidden" role="status" style="display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+      <span style="flex:1 1 300px"><strong>Not masked.</strong> Fine for checking here: nothing leaves this machine. The findings and report show real names, so mask before you share them.</span>
+      <button class="b" id="optMaskNow">Mask it now</button><button class="b" id="optNew">Check another</button></div>
     <section class="card" style="flex-direction:row; flex-wrap:wrap; align-items:center; gap:24px">
       <div style="flex:2 1 260px"><strong class="mono" id="optName"></strong><div class="muted small" id="optMeta"></div></div>
       <div class="stat"><b id="stAll">0</b><span class="muted small">findings</span></div>
@@ -549,6 +558,16 @@ $("btnMask").onclick = () => maskNow(false);
 // Quick check: the optimizer on the query as written. The rules read the shape, not the names, so the
 // findings are the same; only nothing is masked, keyed or saved.
 $("btnQuick").onclick = async () => { if (await maskNow(true)) $("btnCheck").onclick(); };
+// The optimizer on its own: paste and check, no masking step. A warning, never a block.
+$("optCheck").onclick = async () => {
+  show("optMsg", false);
+  if (!$("optSql").value.trim()) { $("optMsg").textContent = "Paste a query, procedure or function first."; show("optMsg", true); return; }
+  $("sql").value = $("optSql").value; $("plan").value = $("optPlan").value;      // the Masker holds the same text, ready to mask
+  if (await maskNow(true)) $("btnCheck").onclick();
+  else { $("optMsg").textContent = $("maskMsg").textContent; show("optMsg", true); }
+};
+$("optMaskNow").onclick = async () => { go("masker"); if (await maskNow(false)) $("btnCheck").onclick(); };
+$("optNew").onclick = () => { show("optBody", false); show("optEmpty", true); $("optSql").focus(); };
 // The key table shows the first TOKEN_PAGE rows and never draws more than TOKEN_MAX, so a key with
 // 20,000 tokens cannot freeze the page. The downloaded or auto-saved key file always holds every token.
 const TOKEN_PAGE = 20, TOKEN_MAX = 500;
@@ -655,6 +674,7 @@ $("btnCheck").onclick = async () => {
   const plan = suggestions.filter(s => s.source === "from plan").length;
   $("stAll").textContent = suggestions.length; $("stPlan").textContent = plan; $("stText").textContent = suggestions.length - plan;
   show("optEmpty", false); show("optBody", true); show("secReport", false); show("secRevised", false);
+  show("optNotMasked", !!masked.quick);
   if (suggestions.length) render(); else { $("findList").innerHTML = ""; $("card").textContent = "No findings: none of the rules matched."; }
   go("optimizer");
 };
