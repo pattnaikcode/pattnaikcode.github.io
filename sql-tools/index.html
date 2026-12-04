@@ -1230,6 +1230,27 @@ $("rAdd").onclick = async () => {
   $("rMsg").textContent = r.ok ? "Rule added. It applies the next time you press Mask." : r.error; $("rMsg").className = r.ok ? "pill ok" : "pill bad";
   if (r.ok) { ["rName", "rPattern", "rPrev", "rWhy", "rFix"].forEach(i => $(i).value = ""); show("rHits", false); renderRules(r); }
 };
+
+// ---------- links from other tools (the OpsPilot drill) ----------
+// #view=optimizer&sql=<url-encoded SQL>  opens a screen with the SQL filled in and checked.
+// views: optimizer, explainer, masker, builder, schema. The part after # never leaves the browser
+// (it is not sent to the server), so a query passed this way stays on this machine.
+(async () => {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const view = h.get("view"), sql = h.get("sql") || "";
+  if (!view) return;
+  if (h.get("from") === "drill") {
+    const back = el("div", null, "banner"); back.style.margin = "12px 24px 0";
+    const a = el("a", "\u2190 Back to the drill"); a.href = "#"; a.onclick = e => { e.preventDefault(); history.length > 1 ? history.back() : window.close(); };
+    back.append("Opened from the OpsPilot drill. ", a); document.querySelector("main") ? document.querySelector("main").prepend(back) : document.body.prepend(back);
+  }
+  if (HOSTED) { try { await python; } catch (e) { return; } }
+  go(view);
+  if (!sql) return;
+  if (view === "optimizer") { $("optSql").value = sql; $("optCheck").onclick(); }
+  else if (view === "explainer") { $("xSql").value = sql; $("xRun").click(); }
+  else if (view === "masker") { $("sql").value = sql; }
+})();
 </script>
 </body>
 </html>
