@@ -58,6 +58,8 @@
   .bubble { align-self:flex-end; max-width:80%; background:var(--navy); color:#fff; border-radius:14px 14px 4px 14px; padding:10px 14px; }
   .pros { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; }
   .pros > div { border:1px solid var(--line); border-radius:12px; padding:14px; font-size:14px; } .pros b { display:block; margin-bottom:4px; }
+  .erd-wrap { overflow:auto; border:1px solid var(--line); border-radius:12px; background:#fbfcfd; max-height:720px; }
+  .fact { background:#e6edfa; color:#1d3f77; border-radius:10px; padding:10px 14px; }
   .hidden { display:none !important; }
   .sr { position:absolute; left:-9999px; }
 </style>
@@ -70,6 +72,7 @@
     <button data-view="masker" class="on">Masker</button>
     <button data-view="unmasker">Unmasker</button>
     <button data-view="optimizer">Query optimizer <span id="navCount" class="count hidden"></span></button>
+    <button data-view="schema">Schema <span id="navSchema" class="count hidden"></span></button>
     <button data-view="rules">Rules</button>
   </nav>
   <div class="local">
@@ -78,6 +81,7 @@
     <span class="hosted-only hidden">Runs in this browser tab. Nothing you paste is sent anywhere. No AI service.</span>
     <span id="sideKey">Key file: none yet</span>
     <span id="sideSet">Rule set: default</span>
+    <span id="sideSchema">Schema: not loaded</span>
   </div>
 </aside>
 <main><div class="wrap">
@@ -175,6 +179,62 @@
   </div>
 </div>
 
+<!-- ============ SCHEMA ============ -->
+<div id="view-schema" class="wrap hidden">
+  <header><h1>Schema</h1><p class="sub">Load the data-dictionary export from Toad or SQL Developer. The tool draws the diagram, shows which key joins which tables, and the optimizer uses the facts.</p></header>
+  <section class="card">
+    <div><div class="step">STEP 1</div><h2>Export four result grids as CSV</h2><p class="muted" style="margin:4px 0 0">Run these in Toad or SQL Developer, replace YOUR_SCHEMA, and export each grid with its header row. Only the first one is required.</p></div>
+    <details><summary style="cursor:pointer; font-weight:600">Show the four queries</summary>
+<pre id="dictQueries">-- 1. Columns (required): names, types, nullable
+SELECT owner, table_name, column_name, data_type, data_length, nullable, column_id
+FROM   all_tab_columns WHERE owner = 'YOUR_SCHEMA';
+
+-- 2. Keys: primary, unique and foreign keys (how tables join)
+SELECT c.owner, c.table_name, c.constraint_name, c.constraint_type,
+       cc.column_name, cc.position, c.r_constraint_name
+FROM   all_constraints c
+JOIN   all_cons_columns cc ON cc.owner = c.owner AND cc.constraint_name = c.constraint_name
+WHERE  c.owner = 'YOUR_SCHEMA' AND c.constraint_type IN ('P', 'U', 'R');
+
+-- 3. Indexes: which columns, in which order
+SELECT index_owner, index_name, table_name, column_name, column_position
+FROM   all_ind_columns WHERE table_owner = 'YOUR_SCHEMA';
+
+-- 4. Sizes: rows per table, distinct values per column
+SELECT t.table_name, t.num_rows, s.column_name, s.num_distinct
+FROM   all_tables t
+JOIN   all_tab_col_statistics s ON s.owner = t.owner AND s.table_name = t.table_name
+WHERE  t.owner = 'YOUR_SCHEMA';</pre>
+      <div class="row" style="margin-top:8px"><button class="b" id="copyQueries">Copy the queries</button></div>
+    </details>
+  </section>
+  <section class="card">
+    <div><div class="step">STEP 2</div><h2>Load the files</h2><p class="muted" style="margin:4px 0 0">Choose all of them at once. Each file is recognised by its header row, so the names do not matter. They are read here and never sent anywhere.</p></div>
+    <div class="row">
+      <label class="f" style="flex:1 1 300px"><span>CSV files (1 to 4)</span><input type="file" id="schemaFiles" accept=".csv,text/csv" multiple></label>
+      <button class="b go" id="schemaLoad">Load schema</button>
+      <button class="b" id="schemaSample">Use the sample schema</button>
+      <button class="b push" id="schemaClear">Clear</button>
+    </div>
+    <div id="schemaMsg" class="banner bad hidden" role="alert"></div>
+    <div id="schemaStatus" class="banner hidden" role="status"></div>
+  </section>
+  <section class="card hidden" id="secErd">
+    <div class="row">
+      <h3>Diagram</h3>
+      <label class="f" style="flex:0 1 300px; margin-left:auto"><span>Show</span><select id="erdFocus"><option value="">All tables</option></select></label>
+      <button class="b" id="erdZoom" data-fit="1" style="align-self:flex-end">Actual size</button>
+      <button class="b" id="erdDownload" style="align-self:flex-end">Download diagram (SVG)</button>
+    </div>
+    <p class="muted small" style="margin:0">Arrows point from the table holding the foreign key to the table it references. PK primary key, FK foreign key, IX indexed. Click a table to show only it and its neighbours.</p>
+    <div class="erd-wrap"><svg id="erd" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entity relationship diagram"></svg></div>
+  </section>
+  <section class="card hidden" id="secLinks">
+    <h3>Which key connects what</h3>
+    <div style="overflow-x:auto"><table id="linkTable"></table></div>
+  </section>
+</div>
+
 <!-- ============ RULES ============ -->
 <div id="view-rules" class="wrap hidden">
   <header><h1>Rules</h1><p class="sub">The built-in rule book is the default. Create a rule set per client to switch rules off and add your own.</p></header>
@@ -259,7 +319,7 @@ function el(tag, text, cls) { const e = document.createElement(tag); if (text !=
 function show(id, on) { $(id).classList.toggle("hidden", !on); }
 function fileText(id) { const f = $(id).files[0]; return f ? f.text() : Promise.resolve(""); }
 function go(view) {
-  ["masker", "unmasker", "optimizer", "rules"].forEach(v => show("view-" + v, v === view));
+  ["masker", "unmasker", "optimizer", "schema", "rules"].forEach(v => show("view-" + v, v === view));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === view));
   if (view === "rules") loadRules();
   window.scrollTo(0, 0);
@@ -370,6 +430,7 @@ function render() {
   if (s.prevents) { const pv = el("span", s.prevents); pv.style.fontWeight = "600"; card.append(kv("Prevents", pv)); }
   card.append(kv("Why it matters", el("span", s.why)));
   s.evidence.forEach(e => card.append(kv("Plan evidence", el("div", e, "evidence"))));
+  (s.schema_facts || []).forEach(f => card.append(kv("From the schema", el("div", f, "fact"))));
   card.append(kv("Suggestion", el("pre", s.advice)));
 
   const inc = el("div", null, "row");
@@ -406,7 +467,7 @@ $("btnCheck").onclick = async () => {
   if (!r.ok) return;
   suggestions = r.suggestions; at = 0;
   $("optName").textContent = masked.name + ".sql";
-  $("optMeta").textContent = `Masked first${masked.masked_plan ? ", execution plan attached" : ", no execution plan"}. Rule set: ${masked.ruleset}.`;
+  $("optMeta").textContent = `Masked first${masked.masked_plan ? ", execution plan attached" : ", no execution plan"}. Rule set: ${masked.ruleset}. Schema: ${masked.schema ? "loaded" : "not loaded"}.`;
   const plan = suggestions.filter(s => s.source === "from plan").length;
   $("stAll").textContent = suggestions.length; $("stPlan").textContent = plan; $("stText").textContent = suggestions.length - plan;
   show("optEmpty", false); show("optBody", true); show("secReport", false); show("secRevised", false);
@@ -431,6 +492,126 @@ async function finish() {
 $("dlRevised").onclick = () => download(lastRevised.name, lastRevised.text);
 $("dlReport").onclick = () => download(masked.name + ".report.md", lastReport.report);
 $("dlReportMasked").onclick = () => download(masked.name + ".report.masked.md", lastReport.masked_report);
+
+// ---------- schema and diagram ----------
+let schemaData = null;
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs, text) {
+  const e = document.createElementNS(SVG_NS, tag);
+  Object.entries(attrs || {}).forEach(([k, v]) => e.setAttribute(k, v));
+  if (text != null) e.textContent = text;
+  return e;
+}
+function showSchema(r) {
+  show("schemaMsg", !r.ok); if (!r.ok) { $("schemaMsg").textContent = r.error; return; }
+  schemaData = r.loaded ? r : null;
+  show("secErd", !!schemaData); show("secLinks", !!schemaData); show("schemaStatus", !!schemaData);
+  $("sideSchema").textContent = schemaData ? `Schema: ${r.tables.length} tables` : "Schema: not loaded";
+  $("navSchema").textContent = schemaData ? r.tables.length : ""; show("navSchema", !!schemaData);
+  if (!schemaData) return;
+  $("schemaStatus").textContent = `Loaded ${r.tables.length} tables and ${r.links.length} foreign keys from: ${r.files.join(", ")}. ` +
+    "The optimizer uses it from the next Mask.";
+  const pick = $("erdFocus"); pick.innerHTML = ""; pick.append(new Option("All tables", ""));
+  r.tables.forEach(t => pick.append(new Option(t.name, t.name)));
+  drawSchema(); renderLinks();
+}
+// Layout: a table that references others sits to the LEFT of the tables it references, so every
+// arrow runs left to right (child -> parent). Columns are filled top to bottom.
+function drawSchema() {
+  const svg = $("erd"); svg.innerHTML = "";
+  const W = 250, HEAD = 42, ROW = 22, GAPX = 90, GAPY = 26, PAD = 20;
+  const focus = $("erdFocus").value;
+  let tables = schemaData.tables, links = schemaData.links;
+  if (focus) {
+    const keep = new Set([focus]);
+    links.forEach(l => { if (l.from === focus) keep.add(l.to); if (l.to === focus) keep.add(l.from); });
+    tables = tables.filter(t => keep.has(t.name)); links = links.filter(l => keep.has(l.from) && keep.has(l.to));
+  }
+  const depth = {}; tables.forEach(t => depth[t.name] = 0);
+  for (let i = 0; i < tables.length; i++) {          // a parent sits one column right of its deepest child
+    let changed = false;
+    links.forEach(l => { if (l.from !== l.to && depth[l.to] < depth[l.from] + 1 && depth[l.from] + 1 < tables.length) { depth[l.to] = depth[l.from] + 1; changed = true; } });
+    if (!changed) break;
+  }
+  const cols = {}; tables.forEach(t => (cols[depth[t.name]] = cols[depth[t.name]] || []).push(t));
+  const pos = {}; let width = 0, height = 0;
+  Object.keys(cols).sort((a, b) => a - b).forEach((c, ci) => {
+    let y = PAD; const x = PAD + ci * (W + GAPX);
+    cols[c].forEach(t => { const h = HEAD + t.columns.length * ROW + 8; pos[t.name] = {x, y, h, t}; y += h + GAPY; });
+    width = Math.max(width, x + W + PAD); height = Math.max(height, y + PAD);
+  });
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  // "Fit": scale the whole diagram to the box width (small schemas); "Actual size": scroll instead.
+  const fit = $("erdZoom").dataset.fit === "1";
+  svg.setAttribute("width", fit ? "100%" : width);
+  if (fit) svg.removeAttribute("height"); else svg.setAttribute("height", height);
+  svg.setAttribute("font-family", "Inter, system-ui, sans-serif");
+  const rowY = (name, col) => { const p = pos[name], i = p.t.columns.findIndex(c => c.name === col); return p.y + HEAD + (i < 0 ? 0 : i) * ROW + ROW / 2 + 5; };
+  const defs = svgEl("defs"); const marker = svgEl("marker", {id: "arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse"});
+  marker.append(svgEl("path", {d: "M 0 0 L 10 5 L 0 10 z", fill: "#0d7a5f"})); defs.append(marker); svg.append(defs);
+  const lines = svgEl("g");
+  links.forEach(l => {
+    const a = pos[l.from], b = pos[l.to]; if (!a || !b) return;
+    const y1 = rowY(l.from, l.from_columns[0]), y2 = rowY(l.to, l.to_columns[0]);
+    let d;
+    if (l.from === l.to) d = `M ${a.x + W} ${y1} C ${a.x + W + 60} ${y1}, ${a.x + W + 60} ${y2}, ${a.x + W} ${y2}`;
+    else if (a.x < b.x) d = `M ${a.x + W} ${y1} C ${a.x + W + GAPX / 2} ${y1}, ${b.x - GAPX / 2} ${y2}, ${b.x} ${y2}`;
+    else if (a.x > b.x) d = `M ${a.x} ${y1} C ${a.x - GAPX / 2} ${y1}, ${b.x + W + GAPX / 2} ${y2}, ${b.x + W} ${y2}`;
+    else d = `M ${a.x + W} ${y1} C ${a.x + W + 70} ${y1}, ${b.x + W + 70} ${y2}, ${b.x + W} ${y2}`;
+    lines.append(svgEl("path", {d, fill: "none", stroke: "#ffffff", "stroke-width": "5", opacity: "0.9"}));
+    const path = svgEl("path", {d, fill: "none", stroke: "#0d7a5f", "stroke-width": "1.6", "marker-end": "url(#arrow)"});
+    path.append(svgEl("title", {}, `${l.name}: ${l.join}`));
+    lines.append(path);
+  });
+  Object.values(pos).forEach(({x, y, h, t}) => {
+    const g = svgEl("g", {cursor: "pointer", "data-table": t.name});
+    g.addEventListener("click", () => { $("erdFocus").value = $("erdFocus").value === t.name ? "" : t.name; drawSchema(); renderLinks(); });
+    g.append(svgEl("rect", {x, y, width: W, height: h, rx: "10", fill: "#ffffff", stroke: t.name === focus ? "#0d7a5f" : "#c9d1dc", "stroke-width": t.name === focus ? "2.5" : "1.2"}));
+    g.append(svgEl("path", {d: `M ${x} ${y + 10} a 10 10 0 0 1 10 -10 h ${W - 20} a 10 10 0 0 1 10 10 v ${HEAD - 10} h ${-W} z`, fill: "#0f1b2d"}));
+    g.append(svgEl("text", {x: x + 12, y: y + 18, fill: "#ffffff", "font-size": "13", "font-weight": "700"}, t.name.length > 30 ? t.name.slice(0, 29) + "\u2026" : t.name));
+    g.append(svgEl("text", {x: x + 12, y: y + 33, fill: "#c3cddb", "font-size": "11"}, (t.owner || "") + (t.rows != null ? ` \u00b7 ${t.rows.toLocaleString()} rows` : "")));
+    t.columns.forEach((c, i) => {
+      const cy = y + HEAD + i * ROW + ROW / 2 + 9;
+      if (i % 2) g.append(svgEl("rect", {x: x + 1, y: cy - 14, width: W - 2, height: ROW, fill: "#f7f9fb"}));
+      let bx = x + 10;
+      [["PK", c.pk, "#7a4a00", "#fdf1dc"], ["FK", c.fk, "#075a45", "#e3f5ee"], ["IX", c.indexed && !c.pk, "#1d3f77", "#e6edfa"]].forEach(([label, on, fg, bg]) => {
+        if (!on) return;
+        g.append(svgEl("rect", {x: bx, y: cy - 11, width: 20, height: 14, rx: "3", fill: bg}));
+        g.append(svgEl("text", {x: bx + 10, y: cy, "text-anchor": "middle", fill: fg, "font-size": "9", "font-weight": "700"}, label));
+        bx += 23;
+      });
+      g.append(svgEl("text", {x: Math.max(bx + 2, x + 58), y: cy, fill: "#16202e", "font-size": "12", "font-weight": c.pk ? "700" : "400"}, c.name.length > 22 ? c.name.slice(0, 21) + "\u2026" : c.name));
+      g.append(svgEl("text", {x: x + W - 10, y: cy, "text-anchor": "end", fill: "#566273", "font-size": "10.5", "font-family": "ui-monospace, Menlo, monospace"}, c.type.toLowerCase() + (c.nullable ? "" : " \u2022")));
+    });
+    svg.append(g);
+  });
+  svg.append(lines);                                  // drawn last, so no arrow hides behind a table
+}
+function renderLinks() {
+  const focus = $("erdFocus").value, t = $("linkTable"); t.innerHTML = "";
+  const head = el("tr"); ["From (holds the key)", "To (referenced)", "Foreign key", "Join condition"].forEach(h => head.append(el("th", h))); t.append(head);
+  schemaData.links.filter(l => !focus || l.from === focus || l.to === focus).forEach(l => {
+    const tr = el("tr");
+    tr.append(el("td", `${l.from}.${l.from_columns.join(", ")}`, "mono"), el("td", `${l.to}.${l.to_columns.join(", ")}`, "mono"),
+              el("td", l.name, "mono muted"), el("td", l.join, "mono"));
+    t.append(tr);
+  });
+}
+$("erdFocus").onchange = () => { drawSchema(); renderLinks(); };
+$("erdZoom").onclick = () => { const z = $("erdZoom"); z.dataset.fit = z.dataset.fit === "1" ? "0" : "1"; z.textContent = z.dataset.fit === "1" ? "Actual size" : "Fit to width"; drawSchema(); };
+$("schemaSample").onclick = async () => showSchema(await api("/api/schema/load", {sample: true}));
+$("schemaClear").onclick = async () => { showSchema(await api("/api/schema/clear")); $("schemaFiles").value = ""; };
+$("schemaLoad").onclick = async () => {
+  const files = {};
+  for (const f of $("schemaFiles").files) files[f.name] = await f.text();
+  showSchema(await api("/api/schema/load", {files}));
+};
+$("copyQueries").onclick = () => { try { navigator.clipboard.writeText($("dictQueries").textContent); $("copyQueries").textContent = "Copied"; } catch (e) {} };
+$("erdDownload").onclick = () => {
+  const copy = $("erd").cloneNode(true), box = copy.getAttribute("viewBox").split(" ");
+  copy.setAttribute("width", box[2]); copy.setAttribute("height", box[3]);     // the file keeps its real size
+  download("schema-diagram.svg", '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(copy));
+};
 
 // ---------- rules ----------
 function setError(r) { $("setMsg").textContent = r.ok ? "" : r.error; show("setMsg", !r.ok); return r.ok; }
