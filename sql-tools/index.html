@@ -980,7 +980,7 @@ async function renderAsk() {
         <label class="f" style="flex:1 1 240px"><span>Provider</span><select id="aiProvider"></select></label>
         <label class="f" style="flex:1 1 240px"><span>Base URL</span><input type="text" id="aiBase"></label>
         <label class="f" style="flex:1 1 180px"><span>Model</span><input type="text" id="aiModel"></label>
-        <label class="f" style="flex:1 1 200px"><span>API key (empty for Ollama)</span><input type="password" id="aiKey" autocomplete="off"></label>
+        <label class="f" style="flex:1 1 100%"><span>API key (empty for Ollama)</span><input type="text" id="aiKey" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true" style="-webkit-text-security:disc; width:100%" placeholder="paste your key here"></label>
         <label class="row" style="gap:8px"><input type="checkbox" id="aiRemember" style="width:18px;height:18px"> Remember the key in this browser</label>
       </div>
       <p class="muted small" id="aiNote"></p>
