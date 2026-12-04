@@ -218,6 +218,7 @@ WHERE  t.owner = 'YOUR_SCHEMA';</pre>
     </div>
     <div id="schemaMsg" class="banner bad hidden" role="alert"></div>
     <div id="schemaStatus" class="banner hidden" role="status"></div>
+    <div id="schemaMissing" class="banner warn hidden" style="display:block"></div>
   </section>
   <section class="card hidden" id="secErd">
     <div class="row">
@@ -506,11 +507,21 @@ function showSchema(r) {
   show("schemaMsg", !r.ok); if (!r.ok) { $("schemaMsg").textContent = r.error; return; }
   schemaData = r.loaded ? r : null;
   show("secErd", !!schemaData); show("secLinks", !!schemaData); show("schemaStatus", !!schemaData);
+  if (!schemaData) show("schemaMissing", false);
   $("sideSchema").textContent = schemaData ? `Schema: ${r.tables.length} tables` : "Schema: not loaded";
   $("navSchema").textContent = schemaData ? r.tables.length : ""; show("navSchema", !!schemaData);
   if (!schemaData) return;
   $("schemaStatus").textContent = `Loaded ${r.tables.length} tables and ${r.links.length} foreign keys from: ${r.files.join(", ")}. ` +
     "The optimizer uses it from the next Mask.";
+  // Say plainly what is missing and what that costs: the tool reports "not known", never guesses.
+  $("schemaMissing").innerHTML = "";
+  if (r.missing.length) {
+    $("schemaMissing").append(el("strong", `Not loaded (${r.missing.length} of 4): `));
+    const ul = el("ul"); ul.style.margin = "6px 0 0"; ul.style.paddingLeft = "20px";
+    r.missing.forEach(m => ul.append(el("li", `${m.file}: ${m.gives}. Findings that need it say so instead of guessing.`)));
+    $("schemaMissing").append(ul);
+  }
+  show("schemaMissing", r.missing.length > 0);
   const pick = $("erdFocus"); pick.innerHTML = ""; pick.append(new Option("All tables", ""));
   r.tables.forEach(t => pick.append(new Option(t.name, t.name)));
   drawSchema(); renderLinks();
