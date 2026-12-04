@@ -66,6 +66,11 @@
   .colgrid label { display:flex; align-items:center; gap:8px; font-size:14px; }
   .colgrid select { min-height:30px; padding:2px 6px; width:auto; font-size:12px; }
   .frow { display:grid; grid-template-columns:minmax(200px, 2fr) minmax(130px, 1fr) minmax(160px, 2fr) auto; gap:10px; align-items:center; }
+  .outline { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .outline .outline { margin:6px 0 0 22px; padding-left:14px; border-left:2px solid var(--line); }
+  .outline li > div { display:flex; gap:10px; align-items:baseline; }
+  .outline .ln { font:12px var(--mono); color:var(--soft); min-width:54px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
   .hidden { display:none !important; }
   .sr { position:absolute; left:-9999px; }
 </style>
@@ -80,6 +85,7 @@
     <button data-view="optimizer">Query optimizer <span id="navCount" class="count hidden"></span></button>
     <button data-view="schema">Schema <span id="navSchema" class="count hidden"></span></button>
     <button data-view="builder">Query builder</button>
+    <button data-view="explainer">Explainer</button>
     <button data-view="rules">Rules</button>
   </nav>
   <div class="local">
@@ -288,6 +294,30 @@ WHERE  t.owner = 'YOUR_SCHEMA';</pre>
   </div>
 </div>
 
+<!-- ============ EXPLAINER ============ -->
+<div id="view-explainer" class="wrap hidden">
+  <header><h1>Explainer</h1><p class="sub">Paste a query, procedure or function. It says in plain English what the code does, step by step. No AI: it explains what the code does, not why.</p></header>
+  <section class="card">
+    <div class="row" style="align-items:flex-end">
+      <span class="muted small">Try a sample:</span>
+      <button class="b" data-xsample="query">Slow query</button>
+      <button class="b" data-xsample="procedure">Procedure</button>
+      <button class="b" data-xsample="function">Function</button>
+      <label class="f" style="flex:1 1 240px"><span>Or an example</span><select id="xExamples"><option value="">Choose an example&hellip;</option></select></label>
+    </div>
+    <label class="f"><span>SQL / PL-SQL</span><textarea class="code" id="xSql" rows="12" spellcheck="false"></textarea></label>
+    <div class="row"><button class="b go" id="xRun">Explain</button><span class="muted small">Runs here. Nothing is sent anywhere.</span></div>
+    <div id="xMsg" class="banner bad hidden" role="alert"></div>
+  </section>
+  <section class="card hidden" id="xResult">
+    <div class="row"><h2 id="xTitle" style="margin:0"></h2><span id="xCoverage" class="pill"></span>
+      <button class="b push" id="xCopy">Copy as text</button><button class="b" id="xDownload">Download</button><button class="b go" id="xCheck">Check in Query optimizer &rarr;</button></div>
+    <div id="xSummary" style="display:grid; grid-template-columns:120px minmax(0,1fr); gap:10px 14px"></div>
+    <div id="xNotes"></div>
+    <div><strong>Step by step</strong><ul class="outline" id="xSteps" style="margin-top:10px"></ul></div>
+  </section>
+</div>
+
 <!-- ============ RULES ============ -->
 <div id="view-rules" class="wrap hidden">
   <header><h1>Rules</h1><p class="sub">The built-in rule book is the default. Create a rule set per client to switch rules off and add your own.</p></header>
@@ -372,7 +402,7 @@ function el(tag, text, cls) { const e = document.createElement(tag); if (text !=
 function show(id, on) { $(id).classList.toggle("hidden", !on); }
 function fileText(id) { const f = $(id).files[0]; return f ? f.text() : Promise.resolve(""); }
 function go(view) {
-  ["masker", "unmasker", "optimizer", "schema", "builder", "rules"].forEach(v => show("view-" + v, v === view));
+  ["masker", "unmasker", "optimizer", "schema", "builder", "explainer", "rules"].forEach(v => show("view-" + v, v === view));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === view));
   if (view === "rules") loadRules();
   if (view === "builder") openBuilder();
@@ -787,6 +817,53 @@ $("bBuild").onclick = buildNow;
 $("bCopy").onclick = () => { try { navigator.clipboard.writeText(lastBuilt.sql); $("bCopy").textContent = "Copied"; } catch (e) {} };
 $("bDownload").onclick = () => download("built_query.sql", lastBuilt.sql);
 $("bToMasker").onclick = () => { $("sql").value = lastBuilt.sql; $("plan").value = ""; $("name").value = "built_query"; go("masker"); };
+
+// ---------- explainer ----------
+let lastExplained = null;
+document.querySelectorAll("[data-xsample]").forEach(b => b.onclick = async () => {
+  const r = await api("/api/sample", {name: b.dataset.xsample}); $("xSql").value = r.sql;
+});
+$("xExamples").onchange = async () => {
+  if (!$("xExamples").value) return;
+  $("xSql").value = (await api("/api/sample", {file: $("xExamples").value})).sql;
+};
+(async () => { const r = await api("/api/samples"); (r.examples || []).forEach(e => { const o = el("option", e.title); o.value = e.file; $("xExamples").append(o); }); })();
+function outline(nodes) {
+  const ul = el("ul", null, "outline");
+  nodes.forEach(n => {
+    const li = el("li"), row = el("div");
+    row.append(el("span", "line " + n.line, "ln"), el("span", n.text));
+    if (!n.explained) row.append(el("span", "not explained", "pill warn"));
+    li.append(row);
+    if (n.children.length) li.append(outline(n.children));
+    ul.append(li);
+  });
+  return ul;
+}
+$("xRun").onclick = async () => {
+  const r = await api("/api/explain", {sql: $("xSql").value});
+  show("xMsg", !r.ok); show("xResult", r.ok);
+  if (!r.ok) { $("xMsg").textContent = r.error; return; }
+  lastExplained = r; const s = r.summary;
+  $("xTitle").textContent = s.kind.charAt(0).toUpperCase() + s.kind.slice(1) + (s.name ? " " + s.name : "");
+  const c = r.coverage; $("xCoverage").textContent = `${c.explained} of ${c.total} statements explained`;
+  $("xCoverage").className = "pill " + (c.explained === c.total ? "ok" : "warn");
+  const box = $("xSummary"); box.innerHTML = "";
+  const chips = (items, cls) => { const d = el("div", null, "chips"); if (!items.length) d.append(el("span", "nothing", "muted")); items.forEach(i => d.append(el("span", i, "pill " + (cls || "")))); return d; };
+  const add = (k, v) => { box.append(el("div", k, "muted small"), v); };
+  if (s.inputs.length) add("Inputs", chips(s.inputs));
+  if (s.returns) add("Returns", chips([s.returns]));
+  add("Reads", chips(s.reads));
+  add("Writes", chips(s.writes.map(w => `${w.table} (${w.how})`), "warn"));
+  if (s.calls.length) add("Calls", chips(s.calls));
+  if (s.commits) add("Commits", chips([s.commits], "warn"));
+  $("xNotes").innerHTML = ""; r.notes.forEach(n => $("xNotes").append(el("div", n, "evidence")));
+  $("xSteps").innerHTML = ""; $("xSteps").append(...outline(r.steps).children);
+  $("xResult").scrollIntoView({behavior: "smooth"});
+};
+$("xCopy").onclick = () => { try { navigator.clipboard.writeText(lastExplained.text); $("xCopy").textContent = "Copied"; } catch (e) {} };
+$("xDownload").onclick = () => download("explained.txt", lastExplained.text);
+$("xCheck").onclick = () => { $("sql").value = $("xSql").value; $("plan").value = ""; $("name").value = "explained"; go("masker"); };
 
 // ---------- rules ----------
 function setError(r) { $("setMsg").textContent = r.ok ? "" : r.error; show("setMsg", !r.ok); return r.ok; }
