@@ -95,6 +95,7 @@
       <button class="b" data-sample="query">Slow query + plan</button>
       <button class="b" data-sample="procedure">Procedure</button>
       <button class="b" data-sample="function">Function</button>
+      <label class="f" style="flex:1 1 240px"><span>Wrong-query examples, one per rule</span><select id="examples"><option value="">Choose an example&hellip;</option></select></label>
     </div>
     <div class="two">
       <label class="f"><span>SQL / PL-SQL</span><textarea class="code" id="sql" rows="13" spellcheck="false"></textarea></label>
@@ -276,6 +277,16 @@ document.querySelectorAll("[data-sample]").forEach(b => b.onclick = async () => 
   const s = await api("/api/sample", {name: b.dataset.sample});
   $("name").value = s.name; $("sql").value = s.sql; $("plan").value = s.plan;
 });
+async function loadExamples() {
+  const r = await api("/api/samples");
+  (r.examples || []).forEach(e => { const o = el("option", e.title); o.value = e.file; $("examples").append(o); });
+}
+$("examples").onchange = async () => {
+  if (!$("examples").value) return;
+  const s = await api("/api/sample", {file: $("examples").value});
+  $("name").value = s.name; $("sql").value = s.sql; $("plan").value = s.plan;
+};
+loadExamples();
 async function maskNow() {
   show("maskMsg", false);
   const r = await api("/api/mask", {name: $("name").value, sql: $("sql").value, plan: $("plan").value,
