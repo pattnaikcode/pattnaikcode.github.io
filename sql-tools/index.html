@@ -197,6 +197,7 @@
         <label class="f" style="flex:1 1 130px"><span>Severity</span><select id="rSev"><option>high</option><option selected>medium</option><option>low</option></select></label>
       </div>
     </div>
+    <label class="f"><span>What it prevents (the problem this rule guards against)</span><input type="text" id="rPrev" placeholder="Full table scan, row-by-row processing, wrong results &hellip;"></label>
     <label class="f"><span>Pattern to look for (letter case and spacing do not matter for plain text)</span><input type="text" id="rPattern" class="mono" placeholder="ORDER BY DBMS_RANDOM"></label>
     <div class="two">
       <label class="f"><span>Why it matters</span><textarea class="plain" id="rWhy" rows="3"></textarea></label>
@@ -366,6 +367,7 @@ function render() {
   head.append(id, el("h2", s.rule_name), tags(s), el("span", `Suggestion ${at + 1} of ${suggestions.length}`, "muted small push"));
   card.append(head, kv(`Line ${s.line}`, el("pre", s.line_text)));
   if (s.detail) card.append(kv("Matched", el("span", s.detail)));
+  if (s.prevents) { const pv = el("span", s.prevents); pv.style.fontWeight = "600"; card.append(kv("Prevents", pv)); }
   card.append(kv("Why it matters", el("span", s.why)));
   s.evidence.forEach(e => card.append(kv("Plan evidence", el("div", e, "evidence"))));
   card.append(kv("Suggestion", el("pre", s.advice)));
@@ -441,7 +443,7 @@ function renderRules(r) {
   $("setNote").textContent = r.editable ? (HOSTED ? "Saved in this browser's storage." : `Saved in ${r.folder}/${r.current}.json.`) + " Changes apply the next time you press Mask."
                                         : "The default set cannot be changed. Create a rule set to switch rules off or add your own.";
   const t = $("ruleTable"); t.innerHTML = "";
-  const head = el("tr"); ["On", "ID", "Rule", "Evidence", "Severity", "Why it matters", ""].forEach(h => head.append(el("th", h))); t.append(head);
+  const head = el("tr"); ["On", "ID", "Rule", "Prevents", "Evidence", "Severity", "Why it matters", ""].forEach(h => head.append(el("th", h))); t.append(head);
   r.rules.forEach(rule => {
     const tr = el("tr"), on = el("td"), box = el("input"); box.type = "checkbox"; box.checked = rule.enabled; box.disabled = !r.editable;
     box.style.cssText = "width:18px;height:18px"; box.setAttribute("aria-label", `Rule ${rule.id} on`);
@@ -450,7 +452,8 @@ function renderRules(r) {
     const name = el("td"); name.append(el("strong", rule.name)); if (rule.custom) { name.append(" ", el("span", "yours", "pill ok"), el("div", `${rule.match}: ${rule.pattern}`, "mono muted")); }
     const act = el("td");
     if (rule.custom) { const rm = el("button", "Remove", "b"); rm.onclick = async () => renderRules(await api("/api/ruleset/remove", {id: rule.id})); act.append(rm); }
-    tr.append(on, el("td", rule.id, "mono"), name, el("td", rule.source, "small"), el("td", rule.severity || "–", "small"), el("td", rule.why, "small"), act);
+    const pv = el("td"); if (rule.prevents) pv.append(el("strong", rule.prevents, "small"));
+    tr.append(on, el("td", rule.id, "mono"), name, pv, el("td", rule.source, "small"), el("td", rule.severity || "–", "small"), el("td", rule.why, "small"), act);
     t.append(tr);
   });
   show("addRule", r.editable);
@@ -458,7 +461,7 @@ function renderRules(r) {
 async function loadRules() { renderRules(await api("/api/rules")); }
 $("setPick").onchange = async () => renderRules(await api("/api/ruleset/select", {name: $("setPick").value}));
 $("setCreate").onclick = async () => { const r = await api("/api/ruleset/create", {name: $("setName").value}); if (setError(r)) { $("setName").value = ""; renderRules(r); } };
-function ruleForm() { return {name: $("rName").value, match: $("rMatch").value, pattern: $("rPattern").value, severity: $("rSev").value, why: $("rWhy").value, fix: $("rFix").value}; }
+function ruleForm() { return {name: $("rName").value, match: $("rMatch").value, pattern: $("rPattern").value, severity: $("rSev").value, prevents: $("rPrev").value, why: $("rWhy").value, fix: $("rFix").value}; }
 $("rTest").onclick = async () => {
   const r = await api("/api/ruleset/test", {rule: ruleForm()});
   $("rMsg").textContent = r.ok ? r.note : r.error; $("rMsg").className = r.ok ? "muted" : "pill bad";
@@ -468,7 +471,7 @@ $("rTest").onclick = async () => {
 $("rAdd").onclick = async () => {
   const r = await api("/api/ruleset/add", {rule: ruleForm()});
   $("rMsg").textContent = r.ok ? "Rule added. It applies the next time you press Mask." : r.error; $("rMsg").className = r.ok ? "pill ok" : "pill bad";
-  if (r.ok) { ["rName", "rPattern", "rWhy", "rFix"].forEach(i => $(i).value = ""); show("rHits", false); renderRules(r); }
+  if (r.ok) { ["rName", "rPattern", "rPrev", "rWhy", "rFix"].forEach(i => $(i).value = ""); show("rHits", false); renderRules(r); }
 };
 </script>
 </body>
