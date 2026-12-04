@@ -60,6 +60,12 @@
   .pros > div { border:1px solid var(--line); border-radius:12px; padding:14px; font-size:14px; } .pros b { display:block; margin-bottom:4px; }
   .erd-wrap { overflow:auto; border:1px solid var(--line); border-radius:12px; background:#fbfcfd; max-height:720px; }
   .fact { background:#e6edfa; color:#1d3f77; border-radius:10px; padding:10px 14px; }
+  .colgroup { border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  .colgroup summary { cursor:pointer; font-weight:600; }
+  .colgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:6px 16px; margin-top:10px; }
+  .colgrid label { display:flex; align-items:center; gap:8px; font-size:14px; }
+  .colgrid select { min-height:30px; padding:2px 6px; width:auto; font-size:12px; }
+  .frow { display:grid; grid-template-columns:minmax(200px, 2fr) minmax(130px, 1fr) minmax(160px, 2fr) auto; gap:10px; align-items:center; }
   .hidden { display:none !important; }
   .sr { position:absolute; left:-9999px; }
 </style>
@@ -73,6 +79,7 @@
     <button data-view="unmasker">Unmasker</button>
     <button data-view="optimizer">Query optimizer <span id="navCount" class="count hidden"></span></button>
     <button data-view="schema">Schema <span id="navSchema" class="count hidden"></span></button>
+    <button data-view="builder">Query builder</button>
     <button data-view="rules">Rules</button>
   </nav>
   <div class="local">
@@ -236,6 +243,51 @@ WHERE  t.owner = 'YOUR_SCHEMA';</pre>
   </section>
 </div>
 
+<!-- ============ QUERY BUILDER ============ -->
+<div id="view-builder" class="wrap hidden">
+  <header><h1>Query builder</h1><p class="sub">Pick a table, columns and filters. The joins come from the foreign keys in the schema. SELECT only, no AI.</p></header>
+  <section class="card" id="bEmpty"><h3>Load a schema first</h3><p class="muted" style="margin:0">The builder needs the tables and their keys. Load the export, or the sample schema, on the Schema screen.</p><div><button class="b go" data-go="schema">Go to Schema</button></div></section>
+  <div id="bBody" class="wrap hidden">
+    <section class="card hidden" id="askCard"></section>
+    <section class="card">
+      <div><div class="step">STEP 1</div><h2>Start from</h2></div>
+      <label class="f" style="max-width:420px"><span>Main table</span><select id="bFrom"></select></label>
+    </section>
+    <section class="card">
+      <div><div class="step">STEP 2</div><h2>Columns</h2><p class="muted" style="margin:4px 0 0">Tables you can reach from the main table through foreign keys. Choose an aggregate to total or count; the other columns are grouped automatically.</p></div>
+      <div class="row"><label style="flex:1 1 260px"><span class="sr">Find a column</span><input type="text" id="bFind" placeholder="Find a column"></label>
+        <label class="row" style="gap:8px"><input type="checkbox" id="bCount" style="width:18px;height:18px"> Add a row count (COUNT(*))</label></div>
+      <div id="bCols" style="display:flex; flex-direction:column; gap:10px"></div>
+    </section>
+    <section class="card">
+      <div><div class="step">STEP 3</div><h2>Filters</h2></div>
+      <div id="bFilters" style="display:flex; flex-direction:column; gap:10px"></div>
+      <div><button class="b" id="bAddFilter">+ Add a filter</button></div>
+    </section>
+    <section class="card">
+      <div><div class="step">STEP 4</div><h2>Sort and limit</h2></div>
+      <div class="row" style="align-items:flex-end">
+        <label class="f" style="flex:2 1 260px"><span>Sort by</span><select id="bSort"></select></label>
+        <label class="f" style="flex:1 1 140px"><span>Direction</span><select id="bDir"><option value="asc">Lowest first</option><option value="desc">Highest first</option></select></label>
+        <label class="f" style="flex:1 1 120px"><span>At most (rows)</span><input type="text" id="bLimit" placeholder="no limit"></label>
+        <label class="row" style="gap:8px; min-height:44px"><input type="checkbox" id="bBinds" style="width:18px;height:18px"> Use bind variables</label>
+      </div>
+      <div class="row"><button class="b go" id="bBuild">Build the query</button><span class="muted small">Inner joins along foreign keys only: no self joins, outer joins or subqueries.</span></div>
+      <div id="bMsg" class="banner bad hidden" role="alert"></div>
+    </section>
+    <section class="card hidden" id="bResult">
+      <div class="row"><h3>The query</h3><span class="pill warn">Generated, not tested</span>
+        <button class="b push" id="bCopy">Copy</button><button class="b" id="bDownload">Download</button><button class="b go" id="bToMasker">Send to Masker &rarr;</button></div>
+      <pre id="bSql" class="nowrap"></pre>
+      <div id="bBinds2" class="muted small"></div>
+      <div class="two">
+        <div><strong>How it was built</strong><ol id="bSteps" style="margin:8px 0 0; padding-left:20px"></ol></div>
+        <div><strong>Checks</strong><div id="bChecks" style="display:flex; flex-direction:column; gap:8px; margin-top:8px"></div></div>
+      </div>
+    </section>
+  </div>
+</div>
+
 <!-- ============ RULES ============ -->
 <div id="view-rules" class="wrap hidden">
   <header><h1>Rules</h1><p class="sub">The built-in rule book is the default. Create a rule set per client to switch rules off and add your own.</p></header>
@@ -320,9 +372,10 @@ function el(tag, text, cls) { const e = document.createElement(tag); if (text !=
 function show(id, on) { $(id).classList.toggle("hidden", !on); }
 function fileText(id) { const f = $(id).files[0]; return f ? f.text() : Promise.resolve(""); }
 function go(view) {
-  ["masker", "unmasker", "optimizer", "schema", "rules"].forEach(v => show("view-" + v, v === view));
+  ["masker", "unmasker", "optimizer", "schema", "builder", "rules"].forEach(v => show("view-" + v, v === view));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.view === view));
   if (view === "rules") loadRules();
+  if (view === "builder") openBuilder();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.view));
@@ -623,6 +676,117 @@ $("erdDownload").onclick = () => {
   copy.setAttribute("width", box[2]); copy.setAttribute("height", box[3]);     // the file keeps its real size
   download("schema-diagram.svg", '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(copy));
 };
+
+// ---------- query builder ----------
+let bOpts = null;
+async function openBuilder() {
+  const r = await api("/api/builder/options", {});
+  show("bEmpty", !r.loaded); show("bBody", !!r.loaded);
+  if (!r.loaded) return;
+  const pick = $("bFrom"), keep = pick.value;
+  pick.innerHTML = ""; r.tables.forEach(t => pick.append(new Option(t, t)));
+  if (keep && r.tables.includes(keep)) pick.value = keep;
+  else if (r.tables.includes("TRADES")) pick.value = "TRADES";
+  if (typeof renderAsk === "function") renderAsk();
+  await loadBuilderTable();
+}
+async function loadBuilderTable() {
+  bOpts = await api("/api/builder/options", {from: $("bFrom").value});
+  $("bFilters").innerHTML = ""; show("bResult", false); show("bMsg", false);
+  renderBuilderColumns(); fillColumnSelect($("bSort"), true);
+}
+function allColumns() { return bOpts.reachable.flatMap(t => t.columns.map(c => ({table: t.table, name: c.name, type: c.type}))); }
+function fillColumnSelect(sel, allowNone) {
+  sel.innerHTML = ""; if (allowNone) sel.append(new Option("(no sort)", ""));
+  allColumns().forEach(c => sel.append(new Option(`${c.table}.${c.name}  (${c.type.toLowerCase()})`, `${c.table}.${c.name}`)));
+}
+function renderBuilderColumns() {
+  const box = $("bCols"), find = $("bFind").value.trim().toLowerCase(); box.innerHTML = "";
+  bOpts.reachable.forEach((t, i) => {
+    const cols = t.columns.filter(c => !find || (t.table + "." + c.name).toLowerCase().includes(find));
+    if (!cols.length) return;
+    const d = el("details", null, "colgroup"); d.open = i === 0 || !!find;
+    const via = t.path.length ? ` \u00b7 via ${t.path.join(" \u2192 ")}` : " \u00b7 main table";
+    d.append(el("summary", `${t.table}${t.rows != null ? ` (${t.rows.toLocaleString()} rows)` : ""}${via}`));
+    const grid = el("div", null, "colgrid");
+    cols.forEach(c => {
+      const lab = el("label"), cb = el("input"); cb.type = "checkbox"; cb.dataset.table = t.table; cb.dataset.column = c.name; cb.className = "bcol";
+      const agg = el("select"); agg.className = "bagg"; ["", "COUNT", "SUM", "AVG", "MIN", "MAX"].forEach(a => agg.append(new Option(a || "value", a)));
+      agg.setAttribute("aria-label", `Aggregate for ${c.name}`);
+      lab.append(cb, el("span", c.name, "mono"), el("span", c.type.toLowerCase(), "muted small"), agg);
+      grid.append(lab);
+    });
+    d.append(grid); box.append(d);
+  });
+}
+function addFilterRow(preset) {
+  const row = el("div", null, "frow"), col = el("select"), op = el("select"), val = el("input"), rm = el("button", "Remove", "b");
+  fillColumnSelect(col, false); val.type = "text"; val.placeholder = "value";
+  [["=", "is"], ["<>", "is not"], ["<", "below"], ["<=", "at most"], [">", "above"], [">=", "at least"], ["between", "between (a, b)"], ["in", "one of (a, b, c)"],
+   ["starts_with", "starts with"], ["contains", "contains"], ["is_null", "is empty"], ["is_not_null", "has a value"], ["on_day", "on the day (YYYY-MM-DD)"], ["last_days", "in the last N days"]]
+    .forEach(([v, t]) => op.append(new Option(t, v)));
+  col.setAttribute("aria-label", "Filter column"); op.setAttribute("aria-label", "Condition"); val.setAttribute("aria-label", "Value");
+  op.onchange = () => { val.disabled = op.value.startsWith("is_"); };
+  rm.onclick = () => row.remove();
+  if (preset) { col.value = `${preset.table}.${preset.column}`; op.value = preset.op; val.value = Array.isArray(preset.value) ? preset.value.join(", ") : (preset.value ?? ""); op.onchange(); }
+  row.append(col, op, val, rm); $("bFilters").append(row);
+}
+function builderRequest() {
+  const select = [];
+  document.querySelectorAll(".bcol").forEach(cb => {
+    if (!cb.checked) return;
+    const agg = cb.parentElement.querySelector(".bagg").value;
+    const item = {table: cb.dataset.table, column: cb.dataset.column};
+    if (agg) { item.agg = agg; item.as = (agg + "_" + cb.dataset.column).toLowerCase().slice(0, 30); }
+    select.push(item);
+  });
+  if ($("bCount").checked) select.push({agg: "COUNT", as: "row_count"});
+  const filters = [...$("bFilters").children].map(row => {
+    const [col, op, val] = row.querySelectorAll("select, input");
+    const [table, column] = col.value.split(".");
+    let value = val.value.trim();
+    if (op.value === "between" || op.value === "in") value = value.split(",").map(v => v.trim()).filter(Boolean);
+    return {table, column, op: op.value, value};
+  });
+  const order_by = $("bSort").value ? [{table: $("bSort").value.split(".")[0], column: $("bSort").value.split(".")[1], dir: $("bDir").value}] : [];
+  return {from: $("bFrom").value, select, filters, order_by, limit: $("bLimit").value.trim() || null, binds: $("bBinds").checked};
+}
+// Fill the form from a request (used by Ask): main table, ticked columns, filters, sort, limit.
+async function fillBuilder(req) {
+  $("bFrom").value = req.from; await loadBuilderTable();
+  (req.select || []).forEach(s => {
+    if (!s.column) { $("bCount").checked = true; return; }
+    const cb = document.querySelector(`.bcol[data-table="${s.table}"][data-column="${s.column}"]`);
+    if (cb) { cb.checked = true; cb.closest("details").open = true; if (s.agg) cb.parentElement.querySelector(".bagg").value = s.agg; }
+  });
+  if (!(req.select || []).some(s => !s.column)) $("bCount").checked = false;
+  (req.filters || []).forEach(f => addFilterRow(f));
+  const o = (req.order_by || [])[0];
+  $("bSort").value = o && o.column ? `${o.table}.${o.column}` : ""; $("bDir").value = o ? o.dir || "asc" : "asc";
+  $("bLimit").value = req.limit || "";
+}
+let lastBuilt = null;
+async function buildNow() {
+  const r = await api("/api/builder/build", {request: builderRequest()});
+  show("bMsg", !r.ok); show("bResult", r.ok);
+  if (!r.ok) { $("bMsg").textContent = r.error; return; }
+  lastBuilt = r; $("bSql").textContent = r.sql;
+  $("bBinds2").textContent = r.binds.length ? "Bind values: " + r.binds.map(b => `:${b.name} = ${b.value} (${b.type})`).join(", ") : "";
+  $("bSteps").innerHTML = ""; r.steps.forEach(st => $("bSteps").append(el("li", st)));
+  const ch = $("bChecks"); ch.innerHTML = "";
+  const pillRow = el("div"); pillRow.append(el("span", r.findings.length ? `Rule book: ${r.findings.length} finding(s)` : "Rule book: no findings", "pill " + (r.findings.length ? "warn" : "ok"))); ch.append(pillRow);
+  r.findings.forEach(f => ch.append(el("div", `${f.rule_id} ${f.rule_name}, line ${f.line}${f.detail ? ": " + f.detail : ""}`, "evidence")));
+  r.choices.forEach(c => ch.append(el("div", c, "fact")));
+  r.warnings.forEach(w => ch.append(el("div", w, "evidence")));
+  $("bResult").scrollIntoView({behavior: "smooth"});
+}
+$("bFrom").onchange = loadBuilderTable;
+$("bFind").oninput = renderBuilderColumns;
+$("bAddFilter").onclick = () => addFilterRow();
+$("bBuild").onclick = buildNow;
+$("bCopy").onclick = () => { try { navigator.clipboard.writeText(lastBuilt.sql); $("bCopy").textContent = "Copied"; } catch (e) {} };
+$("bDownload").onclick = () => download("built_query.sql", lastBuilt.sql);
+$("bToMasker").onclick = () => { $("sql").value = lastBuilt.sql; $("plan").value = ""; $("name").value = "built_query"; go("masker"); };
 
 // ---------- rules ----------
 function setError(r) { $("setMsg").textContent = r.ok ? "" : r.error; show("setMsg", !r.ok); return r.ok; }
