@@ -5,7 +5,7 @@
 <title>SQL Mask &amp; Tune: masker and query optimizer (demo)</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' blob: data:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; connect-src 'self' blob: data: http://127.0.0.1:11434 http://localhost:11434 https://api.deepseek.com https://api.groq.com https://api.mistral.ai https://api.openai.com https://api.sarvam.ai https://api.together.xyz https://generativelanguage.googleapis.com https://openrouter.ai https://router.huggingface.co; worker-src 'self' blob:">
-<script>window.HOSTED = true; window.BUILD = "6e8fc6670c08";</script>
+<script>window.HOSTED = true; window.BUILD = "5686d923a556";</script>
 <script src="pyodide/pyodide.js"></script>
 <style>
   :root { --ink:#16202e; --soft:#566273; --line:#e1e6ed; --edge:#c9d1dc; --bg:#f4f6f9; --navy:#0f1b2d; --go:#0d7a5f;
@@ -120,6 +120,7 @@
     </div>
     <div class="row">
       <button class="b go" id="btnMask">Mask</button>
+      <button class="b" id="btnQuick" title="Runs the optimizer on the query as it is. Nothing is masked or saved; nothing is sent anywhere either way.">Quick check (no masking)</button>
       <label class="row local-only" style="gap:8px; min-height:44px"><input type="checkbox" id="autosave" style="width:18px;height:18px"> Auto-save the files to the output folder</label>
       <label class="f push small"><span>Continue from a key file</span><input type="file" id="keyfile" accept=".json"></label>
     </div>
@@ -527,13 +528,14 @@ $("examples").onchange = async () => {
   $("name").value = s.name; $("sql").value = s.sql; $("plan").value = s.plan;
 };
 loadExamples();
-async function maskNow() {
+async function maskNow(quick) {
   show("maskMsg", false);
-  const r = await api("/api/mask", {name: $("name").value, sql: $("sql").value, plan: $("plan").value,
-                                    autosave: $("autosave").checked, key_json: await fileText("keyfile")});
+  const r = await api("/api/mask", {name: $("name").value, sql: $("sql").value, plan: $("plan").value, quick: quick === true,
+                                    autosave: $("autosave").checked, key_json: quick === true ? null : await fileText("keyfile")});
   if (!r.ok) { show("secMasked", false); $("maskMsg").textContent = r.error; show("maskMsg", true); return false; }
   masked = r; suggestions = []; lastReport = lastRevised = null;
-  $("maskStatus").textContent = `${r.tokens.length} originals searched, none found in the masked file. ${r.stats.comments_stripped} comment(s) stripped. ${r.findings} finding(s) waiting in the optimizer.`;
+  if (r.quick) $("maskStatus").textContent = "Quick check: not masked, nothing saved. Use Mask before sharing anything.";
+  else $("maskStatus").textContent = `${r.tokens.length} originals searched, none found in the masked file. ${r.stats.comments_stripped} comment(s) stripped. ${r.findings} finding(s) waiting in the optimizer.`;
   fillWithTokens($("masked"), r.masked_sql.trim() + (r.masked_plan ? "\n\n" + r.masked_plan.trim() : ""));
   showAllTokens = false; $("tokFind").value = ""; renderTokens();
   show("dlPlan", !!r.masked_plan);
@@ -543,7 +545,10 @@ async function maskNow() {
   show("secMasked", true); show("optEmpty", true); show("optBody", false);
   return true;
 }
-$("btnMask").onclick = maskNow;
+$("btnMask").onclick = () => maskNow(false);
+// Quick check: the optimizer on the query as written. The rules read the shape, not the names, so the
+// findings are the same; only nothing is masked, keyed or saved.
+$("btnQuick").onclick = async () => { if (await maskNow(true)) $("btnCheck").onclick(); };
 // The key table shows the first TOKEN_PAGE rows and never draws more than TOKEN_MAX, so a key with
 // 20,000 tokens cannot freeze the page. The downloaded or auto-saved key file always holds every token.
 const TOKEN_PAGE = 20, TOKEN_MAX = 500;
@@ -646,7 +651,7 @@ $("btnCheck").onclick = async () => {
   if (!r.ok) return;
   suggestions = r.suggestions; at = 0;
   $("optName").textContent = masked.name + ".sql";
-  $("optMeta").textContent = `Masked first${masked.masked_plan ? ", execution plan attached" : ", no execution plan"}. Rule set: ${masked.ruleset}. Schema: ${masked.schema ? "loaded" : "not loaded"}.`;
+  $("optMeta").textContent = `${masked.quick ? "Quick check, not masked (real names shown)" : "Masked first"}${masked.masked_plan ? ", execution plan attached" : ", no execution plan"}. Rule set: ${masked.ruleset}. Schema: ${masked.schema ? "loaded" : "not loaded"}.`;
   const plan = suggestions.filter(s => s.source === "from plan").length;
   $("stAll").textContent = suggestions.length; $("stPlan").textContent = plan; $("stText").textContent = suggestions.length - plan;
   show("optEmpty", false); show("optBody", true); show("secReport", false); show("secRevised", false);
